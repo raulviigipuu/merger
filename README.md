@@ -7,10 +7,10 @@ A minimal, fast CLI tool that merges the contents of multiple **text files** int
 ## ✨ Features
 
 - Accepts both files and directories as input
-- Recursively searches directories for textual files
+- Recursively searches directories for textual files (automatically skips `.git/` and the output file itself)
 - Skips binary files using heuristics (null byte, UTF-8 validation, control character ratio)
 - Annotates each file in the output with a header containing its relative path
-- Deduplicates input paths
+- Deduplicates input paths and overlapping files
 - Default output file is `out.txt` (can be overridden)
 - Logs all actions to stdout/stderr
 
@@ -114,7 +114,7 @@ git tag v1.0.1 && git push --tags
 Upgrading go version in go.mod
 
 ```
-go mod edit -go 1.25.3
+go mod edit -go 1.27.5
 
 go mod tidy
 ```

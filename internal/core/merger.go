@@ -8,20 +8,26 @@ import (
 )
 
 // Run is the entry point for merging text files from inputPaths into a single outputPath.
-// It collects valid text files, adds a header with their relative path, and appends their content.
+// It collects valid text files, skips .git and the output file itself, deduplicates paths,
+// adds a header with each file's relative path, and appends their content.
 func Run(inputPaths []string, outputPath string) error {
 	fmt.Println("Output file:", outputPath)
 
+	absOutput, err := filepath.Abs(outputPath)
+	if err != nil {
+		return fmt.Errorf("failed to resolve output path: %w", err)
+	}
+
+	seen := make(map[string]struct{})
 	var allFiles []string
 
 	// Collect all valid text files from each input path (file or directory).
 	for _, path := range inputPaths {
-		files, err := collectTextFiles(path)
+		files, err := collectTextFiles(path, absOutput, seen)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "Warning: skipping %s: %v\n", path, err)
 			continue
 		}
-		// Append discovered files to the master list.
 		allFiles = append(allFiles, files...)
 	}
 
@@ -39,27 +45,22 @@ func Run(inputPaths []string, outputPath string) error {
 
 	// Process each file: write header and content to output.
 	for _, file := range allFiles {
-		// Convert file path to relative format for clean display in output.
 		relPath, err := filepath.Rel(".", file)
 		if err != nil {
-			relPath = file // fallback to absolute if conversion fails
+			relPath = file
 		}
 		fmt.Println("Merging:", relPath)
 
-		// Write a header to identify which file content follows.
 		header := fmt.Sprintf("==== %s ====\n", relPath)
 		if _, err := outFile.WriteString(header); err != nil {
 			return err
 		}
 
-		// Append the file's content to the output file.
-		err = copyFileTo(outFile, file)
-		if err != nil {
+		if err := copyFileTo(outFile, file); err != nil {
 			fmt.Fprintf(os.Stderr, "Warning: failed to read %s: %v\n", file, err)
 			continue
 		}
 
-		// Add padding (2 newlines) between files.
 		if _, err := outFile.WriteString("\n\n"); err != nil {
 			return err
 		}
@@ -69,39 +70,28 @@ func Run(inputPaths []string, outputPath string) error {
 	return nil
 }
 
-// collectTextFiles handles both files and directories.
-// If the path is a single text file, it checks and returns it.
-// If the path is a directory, it recurses and collects all valid text files.
-func collectTextFiles(path string) ([]string, error) {
+// collectTextFiles handles both files and directories while skipping absOutput and duplicates.
+func collectTextFiles(path, absOutput string, seen map[string]struct{}) ([]string, error) {
 	var files []string
 
-	// Get info on the path to distinguish between file vs directory.
 	info, err := os.Stat(path)
 	if err != nil {
 		return nil, fmt.Errorf("stat error for path %q: %w", path, err)
 	}
 
-	// If it's a single file, check if it's textual.
 	if !info.IsDir() {
-		ok, err := IsTextFile(path)
-		if err == nil && ok {
-			files = append(files, path)
-		}
+		addIfValidTextFile(path, absOutput, seen, &files)
 		return files, nil
 	}
 
-	// If it's a directory, traverse recursively.
-	err = collectTextFilesRecursive(path, &files)
-	if err != nil {
+	if err := collectTextFilesRecursive(path, absOutput, seen, &files); err != nil {
 		return nil, err
 	}
 
 	return files, nil
 }
 
-// collectTextFilesRecursive is a helper that walks through directories recursively,
-// appending all discovered text file paths to the output slice pointer.
-func collectTextFilesRecursive(dir string, out *[]string) error {
+func collectTextFilesRecursive(dir, absOutput string, seen map[string]struct{}, out *[]string) error {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return fmt.Errorf("read dir error for %q: %w", dir, err)
@@ -111,25 +101,41 @@ func collectTextFilesRecursive(dir string, out *[]string) error {
 		childPath := filepath.Join(dir, entry.Name())
 
 		if entry.IsDir() {
-			// Recurse into subdirectory.
-			if err := collectTextFilesRecursive(childPath, out); err != nil {
+			if entry.Name() == ".git" {
+				continue
+			}
+			if err := collectTextFilesRecursive(childPath, absOutput, seen, out); err != nil {
 				fmt.Fprintf(os.Stderr, "Warning: skipping subdir %q: %v\n", childPath, err)
 			}
 			continue
 		}
 
-		// Check if file is textual and add to list if so.
-		ok, err := IsTextFile(childPath)
-		if err == nil && ok {
-			*out = append(*out, childPath)
-		}
+		addIfValidTextFile(childPath, absOutput, seen, out)
 	}
 
 	return nil
 }
 
+func addIfValidTextFile(path, absOutput string, seen map[string]struct{}, out *[]string) {
+	absPath, err := filepath.Abs(path)
+	if err != nil {
+		return
+	}
+	if absPath == absOutput {
+		return
+	}
+	if _, exists := seen[absPath]; exists {
+		return
+	}
+
+	ok, err := IsTextFile(path)
+	if err == nil && ok {
+		seen[absPath] = struct{}{}
+		*out = append(*out, path)
+	}
+}
+
 // copyFileTo reads the contents of the file at 'path' and writes it to 'dst'.
-// Used to stream each text file into the final output.
 func copyFileTo(dst io.Writer, path string) error {
 	file, err := os.Open(path)
 	if err != nil {

@@ -9,7 +9,7 @@ import (
 
 const maxReadBytes = 1024
 
-// IsTextFile checks if the file appears to be textual (UTF-8, no nulls, few control chars)
+// IsTextFile checks if the file appears to be textual (UTF-8, no nulls, few control chars).
 func IsTextFile(path string) (bool, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -29,6 +29,12 @@ func IsTextFile(path string) (bool, error) {
 		return false, nil
 	}
 
+	// If we stopped at the sample buffer boundary, a valid multi-byte UTF-8 rune
+	// may be cut in half; trim only an incomplete trailing sequence before validating.
+	if n == maxReadBytes {
+		buf = trimIncompleteTrailingUTF8(buf)
+	}
+
 	// UTF-8 check
 	if !utf8.Valid(buf) {
 		return false, nil
@@ -46,4 +52,39 @@ func IsTextFile(path string) (bool, error) {
 	}
 
 	return true, nil
+}
+
+// trimIncompleteTrailingUTF8 removes an incomplete multi-byte UTF-8 rune split
+// at the end of a fixed-size read buffer (up to 3 bytes).
+func trimIncompleteTrailingUTF8(buf []byte) []byte {
+	n := len(buf)
+	if n == 0 || buf[n-1] < 0x80 {
+		return buf
+	}
+
+	// Walk back over at most 3 trailing bytes to find a UTF-8 leading byte.
+	for i := 1; i <= 3 && i <= n; i++ {
+		b := buf[n-i]
+		// Continuation byte (10xxxxxx): keep walking back.
+		if b&0xC0 == 0x80 {
+			continue
+		}
+		// Found a leading byte: check expected rune length.
+		var expected int
+		switch {
+		case b&0xE0 == 0xC0:
+			expected = 2
+		case b&0xF0 == 0xE0:
+			expected = 3
+		case b&0xF8 == 0xF0:
+			expected = 4
+		default:
+			return buf
+		}
+		if i < expected {
+			return buf[:n-i]
+		}
+		return buf
+	}
+	return buf
 }

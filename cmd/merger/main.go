@@ -5,19 +5,29 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 
 	merger "github.com/raulviigipuu/merger/internal/core"
 )
 
 var (
-	Version  = "dev" // value from -ldflags
+	Version  string // value from -ldflags
 	output   string
 	showHelp bool
 	showVer  bool
 )
 
-// Special function that runs before main
+func buildVersion() string {
+	if Version != "" {
+		return Version
+	}
+	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" && info.Main.Version != "(devel)" {
+		return info.Main.Version
+	}
+	return "dev"
+}
+
 func init() {
 	flag.StringVar(&output, "o", "out.txt", "Output file path (default: out.txt)")
 	flag.BoolVar(&showHelp, "h", false, "Show help")
@@ -25,19 +35,6 @@ func init() {
 }
 
 func main() {
-
-	// Look for misplaced flags: if any flag appears *after* a non-flag argument
-	for i, arg := range os.Args[1:] {
-		if !strings.HasPrefix(arg, "-") {
-			continue // valid positional
-		}
-		if i > 0 && !strings.HasPrefix(os.Args[i], "-") {
-			fmt.Fprintln(os.Stderr, "Error: flags must come before input files or directories.")
-			fmt.Fprintln(os.Stderr, "Correct usage: merger -o out.txt file1 dir2 ...")
-			os.Exit(1)
-		}
-	}
-
 	flag.Parse()
 
 	if showHelp {
@@ -56,7 +53,7 @@ func main() {
 	}
 
 	if showVer {
-		fmt.Printf("merger version: %s\n", Version)
+		fmt.Printf("merger version: %s\n", buildVersion())
 		os.Exit(0)
 	}
 
@@ -65,6 +62,16 @@ func main() {
 		fmt.Fprintln(os.Stderr, "Error: no input files or directories specified.")
 		fmt.Fprintln(os.Stderr, "Use -h for help.")
 		os.Exit(1)
+	}
+
+	// Go's flag package stops parsing at the first positional argument.
+	// Warn clearly if a flag appears after input paths.
+	for _, arg := range inputs {
+		if strings.HasPrefix(arg, "-") {
+			fmt.Fprintln(os.Stderr, "Error: flags must come before input files or directories.")
+			fmt.Fprintln(os.Stderr, "Correct usage: merger -o out.txt file1 dir2 ...")
+			os.Exit(1)
+		}
 	}
 
 	// Deduplicate and normalize input paths

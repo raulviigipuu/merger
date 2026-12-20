@@ -11,7 +11,7 @@ builds:
       - -s -w -X main.Version={{ .Tag }}
 
 archives:
-  - format: zip
+  - formats: [zip]
     name_template: "merger-{{ .Os }}-{{ .Arch }}"
 
 checksum:

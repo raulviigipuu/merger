@@ -1,7 +1,9 @@
 package core
 
 import (
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -34,5 +36,23 @@ func TestIsTextFile(t *testing.T) {
 				t.Errorf("IsTextFile(%q) = %v; want %v", c.filename, got, c.want)
 			}
 		})
+	}
+}
+
+func TestIsTextFileHandlesMultibyteUTF8AtBufferBoundary(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "estonian.txt")
+	// 1023 ASCII bytes + 2-byte UTF-8 'õ' straddles the 1024-byte read boundary.
+	content := strings.Repeat("a", maxReadBytes-1) + "õhtu"
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := IsTextFile(path)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !got {
+		t.Fatal("expected valid UTF-8 file with multi-byte char at 1024-byte boundary to be detected as text")
 	}
 }
